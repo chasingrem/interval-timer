@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>45/10 Interval Timer</title>
+<meta name="claude:search" content="An interval timer that counts down 45 seconds, rings a bell, counts down 10 seconds, blows a whistle, then repeats. One big number fills the screen and the background changes colour for each phase. Similar to a HIIT, boxing round or workout interval timer.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e3b43">
+<style>
+:root{
+  --idle-bg:#eef2f1; --idle-fg:#10272b;
+  --work-bg:#0e3b43; --work-fg:#f4fbf9;
+  --rest-bg:#e8590c; --rest-fg:#1a0b02;
+  --bg:var(--idle-bg); --fg:var(--idle-fg);
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--idle-bg:#0b1a1d;--idle-fg:#e6f2f0}}
+:root[data-theme="dark"]{--idle-bg:#0b1a1d;--idle-fg:#e6f2f0}
+*{box-sizing:inherit}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg);color:var(--fg);
+  font-family:"Barlow Condensed","Arial Narrow",Impact,sans-serif;
+  transition:background .25s,color .25s;
+  display:flex;flex-direction:column;align-items:center;justify-content:space-between;
+  padding:24px 20px 28px;text-align:center;user-select:none;-webkit-user-select:none;
+}
+body[data-phase="work"]{--bg:var(--work-bg);--fg:var(--work-fg)}
+body[data-phase="rest"]{--bg:var(--rest-bg);--fg:var(--rest-fg)}
+.top{font-size:1.4rem;font-weight:600;letter-spacing:.04em;opacity:.8;min-height:1.6em}
+.main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%}
+.phase{font-size:clamp(2rem,9vw,3.2rem);font-weight:800;letter-spacing:.02em}
+.num{font-size:clamp(9rem,52vw,22rem);font-weight:800;line-height:.9;font-variant-numeric:tabular-nums}
+.scrub{width:min(88%,460px);height:56px;margin-top:10px;position:relative;touch-action:none;cursor:pointer;display:flex;align-items:center}
+.track{position:absolute;left:0;right:0;height:16px;border-radius:8px;background:currentColor;opacity:.25}
+.fill{position:absolute;left:0;height:16px;border-radius:8px;background:currentColor;width:0}
+.thumb{position:absolute;top:50%;left:0;width:32px;height:32px;margin:-16px 0 0 -16px;border-radius:50%;background:currentColor;border:4px solid var(--bg);box-shadow:0 0 0 3px currentColor}
+.scrub:focus-visible{outline:4px solid currentColor;outline-offset:4px;border-radius:12px}
+.controls{display:flex;gap:14px;width:min(100%,420px)}
+button{
+  font:800 1.7rem/1 inherit;font-family:inherit;flex:1;min-height:64px;border-radius:14px;
+  border:3px solid currentColor;background:transparent;color:inherit;cursor:pointer;
+}
+button.primary{background:var(--fg);color:var(--bg)}
+button:focus-visible{outline:4px solid currentColor;outline-offset:3px}
+.hint{font-size:1.1rem;opacity:.7;margin-top:12px;min-height:1.3em}
+</style>
+</head>
+<body data-phase="idle">
+  <div class="top" id="rounds">Ready</div>
+  <div class="main">
+    <div class="phase" id="phase">Tap start</div>
+    <div class="num" id="num">45</div>
+    <div class="scrub" id="scrub" role="slider" tabindex="0" aria-label="Position in current countdown" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="track"></div><div class="fill" id="fill"></div><div class="thumb" id="thumb"></div></div>
+  </div>
+  <div style="width:100%;display:flex;flex-direction:column;align-items:center">
+    <div class="controls">
+      <button class="primary" id="go">Start</button>
+      <button id="reset">Reset</button>
+    </div>
+    <div class="hint" id="hint">Keep the screen on and the volume up.</div>
+  </div>
+
+<script>
+(function(){
+  var WORK=45, REST=10;
+  var phase="idle", running=false, endAt=0, remainingMs=WORK*1000, phaseLen=WORK, round=1, lastShown=-1, raf=0, wake=null;
+  var $=function(id){return document.getElementById(id)};
+  var ac=null;
+
+  function audio(){
+    if(!ac){ try{ ac=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+    if(ac && ac.state==="suspended") ac.resume();
+    return ac;
+  }
+
+  /* Bell: inharmonic sine partials with a long decay, struck three times */
+  function bell(){
+    var c=audio(); if(!c) return;
+    [0,0.9,1.8].forEach(function(off,n){
+      var t0=c.currentTime+off, base=660;
+      [1,2.0,2.76,5.4,8.9].forEach(function(r,i){
+        var o=c.createOscillator(), g=c.createGain();
+        o.type="sine"; o.frequency.value=base*r;
+        var amp=[0.5,0.3,0.25,0.12,0.06][i]*(n===2?1:0.9);
+        g.gain.setValueAtTime(0.0001,t0);
+        g.gain.exponentialRampToValueAtTime(amp,t0+0.005);
+        g.gain.exponentialRampToValueAtTime(0.0001,t0+(2.2-i*0.3));
+        o.connect(g); g.connect(c.destination);
+        o.start(t0); o.stop(t0+2.3);
+      });
+    });
+  }
+
+  /* Whistle: high tone with a fast trill, breathy noise on top */
+  function whistle(){
+    var c=audio(); if(!c) return;
+    var t0=c.currentTime, dur=1.1;
+    var o=c.createOscillator(), g=c.createGain();
+    o.type="sine"; o.frequency.value=2900;
+    var trill=c.createOscillator(), tg=c.createGain();
+    trill.frequency.value=42; tg.gain.value=0.45;
+    var am=c.createGain(); am.gain.value=0.55;
+    trill.connect(tg); tg.connect(am.gain);
+    o.connect(am); am.connect(g); g.connect(c.destination);
+    g.gain.setValueAtTime(0.0001,t0);
+    g.gain.exponentialRampToValueAtTime(0.7,t0+0.04);
+    g.gain.setValueAtTime(0.7,t0+dur-0.15);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+    o.start(t0); trill.start(t0); o.stop(t0+dur); trill.stop(t0+dur);
+    var len=Math.floor(c.sampleRate*dur), buf=c.createBuffer(1,len,c.sampleRate), d=buf.getChannelData(0);
+    for(var i=0;i<len;i++) d[i]=Math.random()*2-1;
+    var n=c.createBufferSource(); n.buffer=buf;
+    var f=c.createBiquadFilter(); f.type="bandpass"; f.frequency.value=3200; f.Q.value=6;
+    var ng=c.createGain(); ng.gain.setValueAtTime(0.0001,t0); ng.gain.exponentialRampToValueAtTime(0.12,t0+0.05); ng.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+    n.connect(f); f.connect(ng); ng.connect(c.destination); n.start(t0);
+  }
+
+  /* Short warning beep for each of the last 5 seconds */
+  var lastBeep=-1;
+  function beep(s){
+    var c=audio(); if(!c) return;
+    var t0=c.currentTime, o=c.createOscillator(), g=c.createGain();
+    o.type="square"; o.frequency.value = s===1 ? 1320 : 990;
+    g.gain.setValueAtTime(0.0001,t0);
+    g.gain.exponentialRampToValueAtTime(0.25,t0+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+0.18);
+    o.connect(g); g.connect(c.destination);
+    o.start(t0); o.stop(t0+0.2);
+  }
+
+  function setPhase(p){
+    phase=p;
+    document.body.setAttribute("data-phase",p==="work"?"work":p==="rest"?"rest":"idle");
+    phaseLen = p==="rest"?REST:WORK;
+    $("phase").textContent = p==="work"?"Work":p==="rest"?"Rest":"Tap start";
+    $("rounds").textContent = p==="idle"?"Ready":"Round "+round;
+  }
+
+  function render(ms){
+    var s=Math.max(0,Math.ceil(ms/1000));
+    if(s!==lastShown){ $("num").textContent=s; lastShown=s; }
+    var p=Math.max(0,Math.min(1,1-ms/(phaseLen*1000)));
+    $("fill").style.width=(p*100)+"%"; $("thumb").style.left=(p*100)+"%"; $("scrub").setAttribute("aria-valuenow",Math.round(p*100));
+  }
+
+  function tick(){
+    if(!running) return;
+    var ms=endAt-performance.now();
+    if(ms<=0){
+      if(phase==="work"){ bell(); setPhase("rest"); }
+      else { whistle(); round++; setPhase("work"); }
+      endAt+=phaseLen*1000;
+      if(endAt<performance.now()) endAt=performance.now()+phaseLen*1000;
+      ms=endAt-performance.now();
+    }
+    var s=Math.ceil(ms/1000);
+    if(s!==lastBeep){ if(s>=1&&s<=5) beep(s); lastBeep=s; }
+    render(ms);
+    raf=requestAnimationFrame(tick);
+  }
+
+  async function keepAwake(){
+    try{ if("wakeLock" in navigator) wake=await navigator.wakeLock.request("screen"); }catch(e){}
+  }
+  function release(){ try{ if(wake){wake.release(); wake=null;} }catch(e){} }
+
+  function start(){
+    audio();
+    if(phase==="idle"){ round=1; setPhase("work"); remainingMs=WORK*1000; }
+    running=true; endAt=performance.now()+remainingMs; lastBeep=Math.ceil(remainingMs/1000);
+    $("go").textContent="Pause"; $("hint").textContent="";
+    keepAwake(); cancelAnimationFrame(raf); tick();
+  }
+  function pause(){
+    running=false; remainingMs=Math.max(0,endAt-performance.now());
+    cancelAnimationFrame(raf); release();
+    $("go").textContent="Resume";
+  }
+  function reset(){
+    running=false; cancelAnimationFrame(raf); release();
+    round=1; remainingMs=WORK*1000; lastShown=-1;
+    setPhase("idle"); render(WORK*1000);
+    $("go").textContent="Start"; $("hint").textContent="Keep the screen on and the volume up.";
+  }
+
+  function seek(frac){
+    frac=Math.max(0,Math.min(0.999,frac));
+    var ms=(1-frac)*phaseLen*1000;
+    if(phase==="idle") setPhase("work");
+    if(running) endAt=performance.now()+ms; else remainingMs=ms;
+    lastBeep=Math.ceil(ms/1000);
+    render(ms);
+  }
+  var dragging=false, sc=$("scrub");
+  function fromEvent(e){ var r=sc.getBoundingClientRect(); seek((e.clientX-r.left)/r.width); }
+  sc.addEventListener("pointerdown",function(e){ dragging=true; try{sc.setPointerCapture(e.pointerId);}catch(x){} fromEvent(e); });
+  sc.addEventListener("pointermove",function(e){ if(dragging) fromEvent(e); });
+  ["pointerup","pointercancel"].forEach(function(n){ sc.addEventListener(n,function(){ dragging=false; }); });
+  sc.addEventListener("keydown",function(e){
+    var d=e.key==="ArrowRight"?1:e.key==="ArrowLeft"?-1:0; if(!d) return; e.preventDefault();
+    var cur=running?endAt-performance.now():remainingMs;
+    seek(1-(cur-d*1000)/(phaseLen*1000));
+  });
+  $("go").addEventListener("click",function(){ running?pause():start(); });
+  $("reset").addEventListener("click",reset);
+  document.addEventListener("visibilitychange",function(){ if(running && document.visibilityState==="visible") keepAwake(); });
+  render(WORK*1000);
+})();
+</script>
+</body>
+</html>
