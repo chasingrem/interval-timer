@@ -1,45 +1,56 @@
-  - uses: actions/setup-node@v4
-    with:
-      node-version: 20
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
 
-  - uses: actions/setup-java@v4
-    with:
-      distribution: temurin
-      java-version: 17
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-  - name: Install dependencies
-    run: npm install
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
 
-  - name: Create Android project
-    run: npx cap add android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
 
-  - name: Keep screen on while the app is open
-    run: |
-      cat > android/app/src/main/java/com/intervaltimer/app/MainActivity.java <<'JAVA'
-      package com.intervaltimer.app;
+      - name: Install dependencies
+        run: npm install
 
-      import android.os.Bundle;
-      import android.view.WindowManager;
-      import com.getcapacitor.BridgeActivity;
+      - name: Create Android project
+        run: npx cap add android
 
-      public class MainActivity extends BridgeActivity {
-          @Override
-          public void onCreate(Bundle savedInstanceState) {
-              super.onCreate(savedInstanceState);
-              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+      - name: Keep screen on while the app is open
+        run: |
+          cat > android/app/src/main/java/com/intervaltimer/app/MainActivity.java <<'JAVA'
+          package com.intervaltimer.app;
+
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              }
           }
-      }
-      JAVA
+          JAVA
 
-  - name: Sync web files
-    run: npx cap sync android
+      - name: Sync web files
+        run: npx cap sync android
 
-  - name: Build APK
-    working-directory: android
-    run: ./gradlew assembleDebug
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew assembleDebug
 
-  - name: Upload APK
-    uses: actions/upload-artifact@v4
-    with:
-      name: interval-timer-apk
-      path: android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: interval-timer-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
